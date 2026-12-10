@@ -812,12 +812,20 @@ async function sha256FullHex(text) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const RECOVERY_KEY_HASH = "39e460348610c6e8dfe9e54d036525841d6ea4600d90ee6a2c7fe2702b4b6e69";
+
 function LoginGate({ onLogin }) {
   const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resetMode, setResetMode] = useState(false);
+  const [recoveryKey, setRecoveryKey] = useState("");
+  const [resetId, setResetId] = useState("");
+  const [resetPw, setResetPw] = useState("");
+  const [resetConfirmPw, setResetConfirmPw] = useState("");
   const [lockState, setLockState] = useState(() => readLockoutState());
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -829,9 +837,92 @@ function LoginGate({ onLogin }) {
     return () => clearInterval(id);
   }, [lockRemaining]);
 
+  const registerFailure = (currentNow, detailLabel) => {
+    const prevFails = lockState.lockUntil && lockState.lockUntil <= currentNow ? 0 : lockState.fails;
+    const nextFails = prevFails + 1;
+    if (nextFails >= MAX_LOGIN_ATTEMPTS) {
+      const until = currentNow + LOCKOUT_SECONDS * 1000;
+      const nextLock = { fails: nextFails, lockUntil: until };
+      setLockState(nextLock);
+      writeLockoutState(nextLock);
+      setNowMs(currentNow);
+      setError(`Account access locked for ${LOCKOUT_SECONDS}s after ${MAX_LOGIN_ATTEMPTS} failed attempts.`);
+      onLogin(null, `Brute-force lockout (${LOCKOUT_SECONDS}s) triggered for ${detailLabel}`);
+    } else {
+      const nextLock = { fails: nextFails, lockUntil: 0 };
+      setLockState(nextLock);
+      writeLockoutState(nextLock);
+      setError(`Invalid credentials (${MAX_LOGIN_ATTEMPTS - nextFails} attempts remaining).`);
+      onLogin(null, `Failed attempt ${nextFails}/${MAX_LOGIN_ATTEMPTS} for ${detailLabel}`);
+    }
+  };
+
+  const handleResetSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setSuccessMsg("");
+    const currentNow = Date.now();
+    if (lockState.lockUntil > currentNow) {
+      setNowMs(currentNow);
+      setError(`Too many failed attempts. Locked for ${Math.ceil((lockState.lockUntil - currentNow) / 1000)}s.`);
+      return;
+    }
+    const idTrim = resetId.trim();
+    if (!recoveryKey.trim()) {
+      setError("Enter your Master Recovery Key.");
+      return;
+    }
+    if (idTrim.length < 3) {
+      setError("Login ID must be at least 3 characters.");
+      return;
+    }
+    if (resetPw.length < 8) {
+      setError("New password must be at least 8 characters.");
+      return;
+    }
+    if (resetPw !== resetConfirmPw) {
+      setError("New password and confirmation do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const recHash = await sha256FullHex(recoveryKey.trim());
+      if (recHash !== RECOVERY_KEY_HASH) {
+        registerFailure(currentNow, `recovery reset ("${idTrim}")`);
+        setBusy(false);
+        return;
+      }
+      const existingRole =
+        [...getStoredCustomAccounts(), ...AUTH_ACCOUNTS].find((a) => a.id === idTrim)?.role || "SHM Operator";
+      const newHash = await sha256FullHex(`${idTrim}:${resetPw}`);
+      const nextAccounts = [
+        ...getStoredCustomAccounts().filter((a) => a.id !== idTrim),
+        { id: idTrim, role: existingRole, hash: newHash, createdAt: new Date().toLocaleDateString() },
+      ];
+      saveStoredCustomAccounts(nextAccounts);
+      const cleanLock = { fails: 0, lockUntil: 0 };
+      setLockState(cleanLock);
+      writeLockoutState(cleanLock);
+      setLoginId(idTrim);
+      setPassword("");
+      setRecoveryKey("");
+      setResetId("");
+      setResetPw("");
+      setResetConfirmPw("");
+      setResetMode(false);
+      setSuccessMsg(`Credentials updated for "${idTrim}". You can now sign in.`);
+      onLogin(null, null, `Credentials reset via Master Recovery Key for "${idTrim}"`);
+    } catch {
+      setError("WebCrypto authentication unavailable in this context.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    setSuccessMsg("");
     const currentNow = Date.now();
     if (lockState.lockUntil > currentNow) {
       setNowMs(currentNow);
@@ -850,23 +941,7 @@ function LoginGate({ onLogin }) {
       const allAccounts = [...getStoredCustomAccounts(), ...AUTH_ACCOUNTS];
       const match = allAccounts.find((a) => a.id === idTrim && a.hash === digest);
       if (!match) {
-        const prevFails = lockState.lockUntil && lockState.lockUntil <= currentNow ? 0 : lockState.fails;
-        const nextFails = prevFails + 1;
-        if (nextFails >= MAX_LOGIN_ATTEMPTS) {
-          const until = currentNow + LOCKOUT_SECONDS * 1000;
-          const nextLock = { fails: nextFails, lockUntil: until };
-          setLockState(nextLock);
-          writeLockoutState(nextLock);
-          setNowMs(currentNow);
-          setError(`Account access locked for ${LOCKOUT_SECONDS}s after ${MAX_LOGIN_ATTEMPTS} failed attempts.`);
-          onLogin(null, `Brute-force lockout (${LOCKOUT_SECONDS}s) triggered for "${idTrim}"`);
-        } else {
-          const nextLock = { fails: nextFails, lockUntil: 0 };
-          setLockState(nextLock);
-          writeLockoutState(nextLock);
-          setError(`Invalid Login ID or Password (${MAX_LOGIN_ATTEMPTS - nextFails} attempts remaining).`);
-          onLogin(null, `Failed login attempt ${nextFails}/${MAX_LOGIN_ATTEMPTS} for "${idTrim}"`);
-        }
+        registerFailure(currentNow, `"${idTrim}"`);
         setBusy(false);
         return;
       }
@@ -1001,81 +1076,201 @@ function LoginGate({ onLogin }) {
           </div>
         </div>
 
-        {/* Right Sign-In Form Panel */}
+        {/* Right Sign-In / Recovery Form Panel */}
         <div className="flex flex-col justify-center p-7 lg:col-span-5 lg:p-9">
           <div className="mb-6">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
               <i className="h-2 w-2 rounded-full bg-emerald-400" />
-              Authorized Access Portal
+              {resetMode ? "Credential Recovery" : "Authorized Access Portal"}
             </span>
-            <h2 className="mt-3 text-xl font-bold text-white">Operator Sign In</h2>
-            <p className="mt-1 text-xs text-gray-400">Enter your assigned Login ID and Password to open the monitoring workspace.</p>
+            <h2 className="mt-3 text-xl font-bold text-white">
+              {resetMode ? "Reset Login Credentials" : "Operator Sign In"}
+            </h2>
+            <p className="mt-1 text-xs text-gray-400">
+              {resetMode
+                ? "Verify your Master Recovery Key to set a new Login ID or Password in this browser."
+                : "Enter your assigned Login ID and Password to open the monitoring workspace."}
+            </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-gray-300">Login ID</label>
-              <input
-                type="text"
-                autoComplete="username"
-                value={loginId}
-                onChange={(e) => setLoginId(e.target.value)}
-                placeholder="Enter Operator Login ID"
-                disabled={lockRemaining > 0}
-                className="mt-1.5 w-full rounded-lg border border-[#3d312a] bg-[#120f0e] px-3 py-2.5 text-sm text-gray-100 placeholder-gray-500 transition-colors focus:border-orange-500 focus:outline-none disabled:opacity-50"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-300">Password</label>
-              <div className="relative mt-1.5">
+          {!resetMode ? (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-300">Login ID</label>
                 <input
-                  type={showPw ? "text" : "password"}
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter access password"
+                  type="text"
+                  autoComplete="username"
+                  value={loginId}
+                  onChange={(e) => setLoginId(e.target.value)}
+                  placeholder="Enter Operator Login ID"
                   disabled={lockRemaining > 0}
-                  className="w-full rounded-lg border border-[#3d312a] bg-[#120f0e] px-3 py-2.5 pr-16 text-sm text-gray-100 placeholder-gray-500 transition-colors focus:border-orange-500 focus:outline-none disabled:opacity-50"
+                  className="mt-1.5 w-full rounded-lg border border-[#3d312a] bg-[#120f0e] px-3 py-2.5 text-sm text-gray-100 placeholder-gray-500 transition-colors focus:border-orange-500 focus:outline-none disabled:opacity-50"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-300">Password</label>
+                <div className="relative mt-1.5">
+                  <input
+                    type={showPw ? "text" : "password"}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter access password"
+                    disabled={lockRemaining > 0}
+                    className="w-full rounded-lg border border-[#3d312a] bg-[#120f0e] px-3 py-2.5 pr-16 text-sm text-gray-100 placeholder-gray-500 transition-colors focus:border-orange-500 focus:outline-none disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPw((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded px-2 py-0.5 text-[11px] font-semibold text-gray-400 hover:text-orange-400"
+                  >
+                    {showPw ? "Hide" : "Show"}
+                  </button>
+                </div>
+              </div>
+
+              <AnimatePresence>
+                {successMsg && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.18, ease: EASE_OUT }}
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-300"
+                  >
+                    {successMsg}
+                  </motion.div>
+                )}
+                {(error || lockRemaining > 0) && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.18, ease: EASE_OUT }}
+                    className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-300"
+                  >
+                    {lockRemaining > 0
+                      ? `Sign-in temporarily locked after ${MAX_LOGIN_ATTEMPTS} failed attempts. Retry in ${lockRemaining}s.`
+                      : error}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <button
+                type="submit"
+                disabled={busy || lockRemaining > 0}
+                className="w-full rounded-lg bg-orange-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-orange-950/50 transition-colors duration-200 hover:bg-orange-500 disabled:opacity-60"
+              >
+                {lockRemaining > 0
+                  ? `Locked (${lockRemaining}s)`
+                  : busy
+                  ? "Verifying Credentials…"
+                  : "Sign In to BHMS →"}
+              </button>
+
+              <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => setShowPw((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded px-2 py-0.5 text-[11px] font-semibold text-gray-400 hover:text-orange-400"
+                  onClick={() => {
+                    setResetMode(true);
+                    setError("");
+                    setSuccessMsg("");
+                  }}
+                  className="text-xs font-medium text-orange-400 hover:text-orange-300 hover:underline"
                 >
-                  {showPw ? "Hide" : "Show"}
+                  Forgot Login ID or Password?
                 </button>
               </div>
-            </div>
+            </form>
+          ) : (
+            <form onSubmit={handleResetSubmit} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-gray-300">Master Recovery Key</label>
+                <input
+                  type="password"
+                  value={recoveryKey}
+                  onChange={(e) => setRecoveryKey(e.target.value)}
+                  placeholder="Enter Master Recovery Key"
+                  disabled={lockRemaining > 0}
+                  className="mt-1 w-full rounded-lg border border-[#3d312a] bg-[#120f0e] px-3 py-2 text-sm text-gray-100 placeholder-gray-500 focus:border-orange-500 focus:outline-none disabled:opacity-50"
+                />
+              </div>
 
-            <AnimatePresence>
-              {(error || lockRemaining > 0) && (
-                <motion.div
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.18, ease: EASE_OUT }}
-                  className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-300"
+              <div>
+                <label className="block text-xs font-semibold text-gray-300">Login ID to Set / Reset</label>
+                <input
+                  type="text"
+                  value={resetId}
+                  onChange={(e) => setResetId(e.target.value)}
+                  placeholder="e.g. clove-engineer or new ID"
+                  disabled={lockRemaining > 0}
+                  className="mt-1 w-full rounded-lg border border-[#3d312a] bg-[#120f0e] px-3 py-2 text-sm text-gray-100 placeholder-gray-500 focus:border-orange-500 focus:outline-none disabled:opacity-50"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-300">New Password</label>
+                  <input
+                    type="password"
+                    value={resetPw}
+                    onChange={(e) => setResetPw(e.target.value)}
+                    placeholder="Min 8 chars"
+                    disabled={lockRemaining > 0}
+                    className="mt-1 w-full rounded-lg border border-[#3d312a] bg-[#120f0e] px-3 py-2 text-sm text-gray-100 placeholder-gray-500 focus:border-orange-500 focus:outline-none disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-300">Confirm Password</label>
+                  <input
+                    type="password"
+                    value={resetConfirmPw}
+                    onChange={(e) => setResetConfirmPw(e.target.value)}
+                    placeholder="Repeat password"
+                    disabled={lockRemaining > 0}
+                    className="mt-1 w-full rounded-lg border border-[#3d312a] bg-[#120f0e] px-3 py-2 text-sm text-gray-100 placeholder-gray-500 focus:border-orange-500 focus:outline-none disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              <AnimatePresence>
+                {(error || lockRemaining > 0) && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.18, ease: EASE_OUT }}
+                    className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-300"
+                  >
+                    {lockRemaining > 0
+                      ? `Temporarily locked after ${MAX_LOGIN_ATTEMPTS} failed attempts. Retry in ${lockRemaining}s.`
+                      : error}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetMode(false);
+                    setError("");
+                  }}
+                  className="rounded-lg border border-[#3d312a] bg-[#120f0e] px-4 py-2.5 text-xs font-semibold text-gray-300 hover:border-orange-500"
                 >
-                  {lockRemaining > 0
-                    ? `Sign-in temporarily locked after ${MAX_LOGIN_ATTEMPTS} failed attempts. Retry in ${lockRemaining}s.`
-                    : error}
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <button
-              type="submit"
-              disabled={busy || lockRemaining > 0}
-              className="w-full rounded-lg bg-orange-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-orange-950/50 transition-colors duration-200 hover:bg-orange-500 disabled:opacity-60"
-            >
-              {lockRemaining > 0
-                ? `Locked (${lockRemaining}s)`
-                : busy
-                ? "Verifying Credentials…"
-                : "Sign In to BHMS →"}
-            </button>
-          </form>
+                  ← Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy || lockRemaining > 0}
+                  className="flex-1 rounded-lg bg-orange-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-orange-950/50 transition-colors duration-200 hover:bg-orange-500 disabled:opacity-60"
+                >
+                  {lockRemaining > 0 ? `Locked (${lockRemaining}s)` : busy ? "Updating…" : "Save New Credentials"}
+                </button>
+              </div>
+            </form>
+          )}
 
           <div className="mt-5 rounded-lg border border-[#3d312a] bg-[#120f0e] p-3 text-[11px] text-gray-400">
             <strong className="text-orange-300">Session Security:</strong> Credentials are verified locally via SHA-256 hashing. Operator accounts can be managed inside the portal after sign-in.
@@ -1726,12 +1921,14 @@ function App() {
     return (
       <MotionConfig reducedMotion="user">
         <LoginGate
-          onLogin={(user, failDetail) => {
+          onLogin={(user, failDetail, allowDetail) => {
             if (user) {
               setAuthUser(user);
               addSecurityLog("FW-3 Access Gate", "ALLOW", `Authenticated ${user.id} (${user.role})`);
             } else if (failDetail) {
               addSecurityLog("FW-3 Access Gate", "BLOCK", failDetail);
+            } else if (allowDetail) {
+              addSecurityLog("FW-3 Access Gate", "ALLOW", allowDetail);
             }
           }}
         />
