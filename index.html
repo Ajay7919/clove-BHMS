@@ -44,7 +44,83 @@
   <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.4/babel.min.js"></script>
 </head>
 <body class="bg-[#120f0e] text-gray-100 antialiased selection:bg-orange-500/30">
+  <!-- ===== CLOVE TECHNOLOGIES SPLASH SCREEN ===== -->
+  <div id="clove-splash" aria-label="Loading Clove Technologies">
+    <div class="clove-splash-inner">
+      <svg
+        class="clove-logo-svg"
+        viewBox="0 0 420 120"
+        xmlns="http://www.w3.org/2000/svg"
+        role="img"
+        aria-label="Clove Technologies Logo"
+      >
+        <defs>
+          <linearGradient id="cloveOrange" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#FF8C3B" />
+            <stop offset="55%" stop-color="#F58220" />
+            <stop offset="100%" stop-color="#E8561A" />
+          </linearGradient>
+          <linearGradient id="cloveSheen" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="rgba(255,255,255,0)" />
+            <stop offset="50%" stop-color="rgba(255,255,255,0.45)" />
+            <stop offset="100%" stop-color="rgba(255,255,255,0)" />
+          </linearGradient>
+          <clipPath id="logoClip">
+            <rect x="0" y="0" width="420" height="120" />
+          </clipPath>
+        </defs>
+        <g class="clove-wordmark" fill="#FFFFFF" font-family="'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-weight="800" font-size="62">
+          <text class="clove-letter l1" x="48" y="72">C</text>
+          <text class="clove-letter l2" x="102" y="72">L</text>
+          <text class="clove-letter l3" x="148" y="72">O</text>
+          <polygon class="clove-letter l4" points="210,27 224,27 242,72 229,72" />
+          <path
+            class="clove-v-accent"
+            d="M235,72 C243,52 252,32 272,18 C266,35 258,54 247,72 Z"
+            fill="url(#cloveOrange)"
+          />
+          <text class="clove-letter l5" x="282" y="72">E</text>
+        </g>
+        <text
+          class="clove-subtext"
+          x="210"
+          y="102"
+          text-anchor="middle"
+          fill="#CBD5E1"
+          font-family="'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif"
+          font-weight="600"
+          font-size="14"
+        >
+          TECHNOLOGIES
+        </text>
+        <rect
+          class="clove-sheen-bar"
+          x="-140"
+          y="10"
+          width="90"
+          height="100"
+          fill="url(#cloveSheen)"
+          transform="skewX(-22)"
+          clip-path="url(#logoClip)"
+        />
+      </svg>
+      <div class="clove-progress-track">
+        <div class="clove-progress-fill"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="root"></div>
-  <script type="text/babel" src="app.jsx?v=10"></script>
+  <script>
+    window.addEventListener("load", () => {
+      const splash = document.getElementById("clove-splash");
+      if (!splash) return;
+      setTimeout(() => {
+        splash.classList.add("is-hidden");
+        setTimeout(() => splash.remove(), 650);
+      }, 2400);
+    });
+  </script>
+  <script type="text/babel" src="app.jsx?v=11"></script>
 </body>
 </html>

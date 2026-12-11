@@ -813,13 +813,47 @@ async function sha256FullHex(text) {
 }
 
 const RECOVERY_KEY_HASH = "39e460348610c6e8dfe9e54d036525841d6ea4600d90ee6a2c7fe2702b4b6e69";
+const SESSION_TIMEOUT_MS = 20 * 60 * 1000;
 
-function LoginGate({ onLogin }) {
+function CloveBrandSymbol({ compact = false }) {
+  return (
+    <div className={`inline-flex items-center rounded-xl border border-[#3d312a] bg-[#120f0e] shadow-lg shadow-orange-950/30 ${compact ? "px-2.5 py-1" : "px-3 py-1.5"}`}>
+      <svg
+        viewBox="0 0 360 105"
+        xmlns="http://www.w3.org/2000/svg"
+        role="img"
+        aria-label="Clove Technologies"
+        className={compact ? "h-8 w-auto" : "h-10 w-auto"}
+      >
+        <defs>
+          <linearGradient id="cloveBrandGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FF8C3B" />
+            <stop offset="55%" stopColor="#F58220" />
+            <stop offset="100%" stopColor="#E8561A" />
+          </linearGradient>
+        </defs>
+        <g fill="#FFFFFF" fontFamily="'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" fontWeight="800" fontSize="56">
+          <text x="16" y="62">C</text>
+          <text x="66" y="62">L</text>
+          <text x="110" y="62">O</text>
+          <polygon points="168,20 181,20 198,62 186,62" />
+          <path d="M191,62 C199,43 207,24 226,11 C220,27 213,45 202,62 Z" fill="url(#cloveBrandGrad)" />
+          <text x="236" y="62">E</text>
+        </g>
+        <text x="180" y="90" textAnchor="middle" fill="#CBD5E1" fontFamily="'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" fontWeight="600" fontSize="13" letterSpacing="6.5">
+          TECHNOLOGIES
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+function LoginGate({ onLogin, initialNotice = "" }) {
   const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
-  const [successMsg, setSuccessMsg] = useState("");
+  const [successMsg, setSuccessMsg] = useState(initialNotice);
   const [busy, setBusy] = useState(false);
   const [resetMode, setResetMode] = useState(false);
   const [recoveryKey, setRecoveryKey] = useState("");
@@ -948,7 +982,12 @@ function LoginGate({ onLogin }) {
       const cleanLock = { fails: 0, lockUntil: 0 };
       setLockState(cleanLock);
       writeLockoutState(cleanLock);
-      const userObj = { id: match.id, role: match.role, signedInAt: new Date().toLocaleTimeString() };
+      const userObj = {
+        id: match.id,
+        role: match.role,
+        signedInAt: new Date().toLocaleTimeString(),
+        expiresAt: Date.now() + SESSION_TIMEOUT_MS,
+      };
       sessionStorage.setItem("cm_auth_user", JSON.stringify(userObj));
       onLogin(userObj);
     } catch {
@@ -972,10 +1011,8 @@ function LoginGate({ onLogin }) {
         {/* Left Generic BHMS Visual Panel */}
         <div className="flex flex-col justify-between border-b border-[#3d312a] bg-gradient-to-br from-[#1f1916] via-[#171311] to-[#120f0e] p-7 lg:col-span-7 lg:border-b-0 lg:border-r lg:p-9">
           <div>
-            <div className="flex items-center gap-3">
-              <div className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-orange-500 to-orange-600 text-base font-bold text-white shadow-lg shadow-orange-900/40">
-                CM
-              </div>
+            <div className="flex flex-wrap items-center gap-3.5">
+              <CloveBrandSymbol />
               <div>
                 <div className="text-xs font-semibold uppercase tracking-widest text-orange-400">Clove Mercuro</div>
                 <h1 className="text-xl font-bold text-white">Bridge Health Monitoring System</h1>
@@ -1419,9 +1456,18 @@ function App() {
   const [authUser, setAuthUser] = useState(() => {
     try {
       const raw = sessionStorage.getItem("cm_auth_user");
-      return raw ? JSON.parse(raw) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed?.expiresAt && parsed.expiresAt <= Date.now()) {
+        sessionStorage.removeItem("cm_auth_user");
+        return null;
+      }
+      return parsed;
     } catch { return null; }
   });
+  const [sessionNotice, setSessionNotice] = useState("");
+  const [sessionRemainingSec, setSessionRemainingSec] = useState(Math.floor(SESSION_TIMEOUT_MS / 1000));
+  const sessionExpiresAtRef = useRef(Date.now() + SESSION_TIMEOUT_MS);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("overview");
   const [nodes, setNodes] = useState([]);
@@ -1914,15 +1960,65 @@ function App() {
   const handleSignOut = () => {
     sessionStorage.removeItem("cm_auth_user");
     addSecurityLog("FW-3 Access Gate", "ALLOW", `Signed out user ${authUser?.id || ""}`);
+    setSessionNotice("");
     setAuthUser(null);
   };
+
+  useEffect(() => {
+    if (!authUser) return;
+    const initialExp =
+      authUser.expiresAt && authUser.expiresAt > Date.now()
+        ? authUser.expiresAt
+        : Date.now() + SESSION_TIMEOUT_MS;
+    sessionExpiresAtRef.current = initialExp;
+    setSessionRemainingSec(Math.max(0, Math.ceil((initialExp - Date.now()) / 1000)));
+
+    let lastWrite = 0;
+    const bumpActivity = () => {
+      const now = Date.now();
+      const nextExp = now + SESSION_TIMEOUT_MS;
+      sessionExpiresAtRef.current = nextExp;
+      if (now - lastWrite > 5000) {
+        lastWrite = now;
+        try {
+          const cur = JSON.parse(sessionStorage.getItem("cm_auth_user") || "{}");
+          if (cur && cur.id) {
+            cur.expiresAt = nextExp;
+            sessionStorage.setItem("cm_auth_user", JSON.stringify(cur));
+          }
+        } catch {}
+      }
+    };
+
+    const events = ["mousemove", "mousedown", "keydown", "scroll", "touchstart", "click"];
+    events.forEach((ev) => window.addEventListener(ev, bumpActivity, { passive: true }));
+
+    const timer = setInterval(() => {
+      const remSec = Math.max(0, Math.ceil((sessionExpiresAtRef.current - Date.now()) / 1000));
+      setSessionRemainingSec(remSec);
+      if (remSec <= 0) {
+        clearInterval(timer);
+        sessionStorage.removeItem("cm_auth_user");
+        addSecurityLog("FW-3 Access Gate", "QUARANTINE", `Auto-logged out "${authUser.id}" after 20m inactivity`);
+        setSessionNotice("Session automatically logged out after 20 minutes of inactivity. Please sign in again.");
+        setAuthUser(null);
+      }
+    }, 1000);
+
+    return () => {
+      clearInterval(timer);
+      events.forEach((ev) => window.removeEventListener(ev, bumpActivity));
+    };
+  }, [authUser]);
 
   if (!authUser) {
     return (
       <MotionConfig reducedMotion="user">
         <LoginGate
+          initialNotice={sessionNotice}
           onLogin={(user, failDetail, allowDetail) => {
             if (user) {
+              setSessionNotice("");
               setAuthUser(user);
               addSecurityLog("FW-3 Access Gate", "ALLOW", `Authenticated ${user.id} (${user.role})`);
             } else if (failDetail) {
@@ -1936,15 +2032,16 @@ function App() {
     );
   }
 
+  const sessionMM = String(Math.floor(sessionRemainingSec / 60)).padStart(2, "0");
+  const sessionSS = String(sessionRemainingSec % 60).padStart(2, "0");
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen bg-[#120f0e] text-gray-100">
         {/* Topbar */}
         <header className="no-print sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-[#3d312a] bg-[#171311]/95 px-6 py-3.5 backdrop-blur">
           <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-orange-500 to-orange-600 font-bold tracking-wide text-white shadow-lg shadow-orange-900/30">
-              CM
-            </div>
+            <CloveBrandSymbol compact />
             <div>
               <h1 className="text-lg font-semibold leading-tight">
                 Clove Mercuro <span className="text-sm font-normal text-orange-300">BHMS &amp; Analytics</span>
@@ -1981,6 +2078,9 @@ function App() {
             </button>
             <div className="inline-flex items-center gap-2 rounded-lg border border-[#3d312a] bg-[#1c1715] px-2.5 py-1.5 text-xs">
               <span className="font-semibold text-orange-300">{authUser.id}</span>
+              <span title="Auto-logout after 20 minutes of inactivity" className="rounded bg-[#28211d] px-1.5 py-0.5 font-mono text-[10px] text-gray-300">
+                {sessionMM}:{sessionSS}
+              </span>
               <button type="button" onClick={handleSignOut} className="rounded border border-[#3d312a] px-2 py-0.5 text-[11px] text-gray-300 hover:border-orange-500 hover:text-white">
                 Sign Out
               </button>

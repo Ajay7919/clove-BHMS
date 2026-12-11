@@ -87,3 +87,146 @@
     padding: 0 !important;
   }
 }
+
+/* ===== CLOVE TECHNOLOGIES SPLASH SCREEN ===== */
+#clove-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at center, #1c1715 0%, #120f0e 100%);
+  transition: opacity 0.6s ease, visibility 0.6s ease;
+}
+
+#clove-splash.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.clove-splash-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(86vw, 420px);
+}
+
+.clove-logo-svg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.clove-v-accent {
+  opacity: 0;
+  transform-origin: 240px 72px;
+  animation: cloveAccentIn 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.1s forwards;
+  filter: drop-shadow(0 0 10px rgba(245, 130, 32, 0.45));
+}
+
+.clove-letter {
+  opacity: 0;
+  animation: cloveLetterIn 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.clove-letter.l1 { animation-delay: 0.35s; }
+.clove-letter.l2 { animation-delay: 0.43s; }
+.clove-letter.l3 { animation-delay: 0.51s; }
+.clove-letter.l4 { animation-delay: 0.59s; }
+.clove-letter.l5 { animation-delay: 0.67s; }
+
+.clove-subtext {
+  opacity: 0;
+  letter-spacing: 12px;
+  animation: cloveSubIn 0.7s ease 0.9s forwards;
+}
+
+.clove-sheen-bar {
+  opacity: 0;
+  animation: cloveSheenSweep 0.9s ease-in-out 1.35s forwards;
+}
+
+.clove-progress-track {
+  margin-top: 18px;
+  width: 160px;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.clove-progress-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #E8561A, #F58220, #FF8C3B);
+  animation: cloveLoadBar 2.2s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes cloveAccentIn {
+  0% {
+    opacity: 0;
+    transform: translate(18px, -24px) scale(0.75);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+}
+
+@keyframes cloveLetterIn {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cloveSubIn {
+  0% {
+    opacity: 0;
+    letter-spacing: 12px;
+  }
+  100% {
+    opacity: 1;
+    letter-spacing: 7px;
+  }
+}
+
+@keyframes cloveSheenSweep {
+  0% {
+    opacity: 0;
+    transform: translateX(0) skewX(-22deg);
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(580px) skewX(-22deg);
+  }
+}
+
+@keyframes cloveLoadBar {
+  to { width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .clove-v-accent,
+  .clove-letter,
+  .clove-subtext,
+  .clove-sheen-bar,
+  .clove-progress-fill {
+    animation: none;
+    opacity: 1;
+    letter-spacing: 7px;
+    width: 100%;
+  }
+  .clove-sheen-bar { opacity: 0; }
+}
